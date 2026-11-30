@@ -142,7 +142,7 @@ body {
 }
 
 .summary {
-    grid-template-columns: repeat(4, minmax(0, 1fr))
+    grid-template-columns: repeat(2, minmax(0, 1fr))
 }
 
 .cards {
@@ -166,14 +166,6 @@ body {
 }
 
 .metric:nth-child(2) {
-    background: #fff
-}
-
-.metric:nth-child(3) {
-    background: #ffd9e9
-}
-
-.metric:nth-child(4) {
     background: #fff2a8
 }
 
@@ -308,7 +300,54 @@ body {
 .progress i {
     display: block;
     height: 100%;
-    background: var(--mile-color)
+    flex: 0 0 auto
+}
+
+.progress {
+    display: flex
+}
+
+.progress .todo,
+.progress-legend .todo {
+    background: var(--yellow)
+}
+
+.progress .in-progress,
+.progress-legend .in-progress {
+    background: var(--blue)
+}
+
+.progress .done,
+.progress-legend .done {
+    background: var(--green)
+}
+
+.progress .other,
+.progress-legend .other {
+    background: #aaa
+}
+
+.progress-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 5px;
+    font-size: 11px;
+    line-height: 1.2
+}
+
+.progress-legend span {
+    display: flex;
+    align-items: center;
+    gap: 4px
+}
+
+.progress-legend i {
+    display: block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: 0 0 8px
 }
 
 .mini {
@@ -464,6 +503,22 @@ a {
 
 .ticket-explorer-head {
     align-items: center;
+    cursor: pointer;
+    list-style: none;
+}
+
+.ticket-explorer-head::-webkit-details-marker {
+    display: none;
+}
+
+.ticket-explorer-head:after {
+    content: "+";
+    font-size: 24px;
+    font-weight: 900;
+}
+
+.ticket-explorer[open] .ticket-explorer-head:after {
+    content: "-";
 }
 
 .ticket-clear {
@@ -616,6 +671,24 @@ a {
     background: #fff;
     padding: 8px;
     box-shadow: 5px 5px 0 var(--ink);
+}
+
+.ticket-select-all {
+    width: 100%;
+    margin-bottom: 5px;
+    border: 0;
+    border-radius: 7px;
+    background: #fff2a8;
+    color: var(--ink);
+    padding: 7px;
+    font: 900 13px/1.4 Arial, Helvetica, sans-serif;
+    text-align: left;
+    cursor: pointer;
+}
+
+.ticket-select-all:disabled {
+    color: var(--muted);
+    cursor: not-allowed;
 }
 
 .ticket-value-menu label {

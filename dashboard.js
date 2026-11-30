@@ -7,17 +7,9 @@ const URL = './current-board.json';
 
 /* =========================================================
    CONFIGURATION AND CONSTANTS
-   Completed statuses, progress weights, and chart colours
+   Completed statuses and chart colours
 ========================================================= */
 const DONE = ['5. Live', '6. Verified & Communicated'];
-const W = {
-    '1. Incoming': 0,
-    '2. To Review': 10,
-    '3. Backlog': 25,
-    '4. In Progress': 60,
-    '5. Live': 90,
-    '6. Verified & Communicated': 100
-};
 const COL = ['#ff2f92', '#2457ff', '#ffd400', '#7b2cff', '#00a878', '#c8ff00'];
 const MILESTONE_ORDER = ['Hypercare', 'AU Rollout', 'USA Rollout'];
 const MILESTONE_TIMELINES = {
@@ -308,11 +300,30 @@ function updateMatrixTotals(headingText) {
 }
 
 function card(n, a, b = false) {
-    let prog = Math.round(a.reduce((z, c) => z + (W[c.status] ?? 0), 0) / Math.max(1, a.length));
-    let rem = a.filter(c => !DONE.includes(c.status)).length;
-    let timeline = MILESTONE_TIMELINES[n];
+    const todo = a.filter(c =>
+        ['1. Incoming', '2. To Review', '3. Backlog'].includes(c.status)
+    ).length;
+    const inProgress = a.filter(c => c.status === '4. In Progress').length;
+    const done = a.filter(c => DONE.includes(c.status)).length;
+    const other = a.length - todo - inProgress - done;
+    const progress = a.length ? Math.round(done / a.length * 100) : 0;
+    const groups = [
+        { label: 'To Do', className: 'todo', count: todo },
+        { label: 'In Progress', className: 'in-progress', count: inProgress },
+        { label: 'Done', className: 'done', count: done },
+        ...(other ? [{ label: 'Other', className: 'other', count: other }] : [])
+    ];
+    const barLabel = groups.map(group => `${group.label}: ${group.count}`).join(', ');
+    const progressBar = groups.filter(group => group.count).map(group =>
+        `<i class="${group.className}" style="width:${group.count / a.length * 100}%" aria-hidden="true"></i>`
+    ).join('');
+    const progressLegend = groups.map(group =>
+        `<span><i class="${group.className}" aria-hidden="true"></i>${group.label}</span>`
+    ).join('');
+    const remaining = a.length - done;
+    const timeline = MILESTONE_TIMELINES[n];
 
-    return `<article class="box mile ${b ? 'bau' : ''}"><div class="head"><h3>${esc(n)}</h3></div><div class="score">${prog}%</div><div class="muted">status-weighted progress</div><div class="progress"><i style="width:${prog}%"></i></div>${timeline ? `<div class="milestone-dates">${timeline.map(({ label, date, displayDate }) => `<div><span>${esc(label)}</span><span class="milestone-date"><b>${esc(displayDate)}</b><span class="milestone-days" data-milestone-date="${esc(date)}">${milestoneDaysLeft(date)}</span></span></div>`).join('')}</div>` : ''}<div class="mini ${timeline ? 'mini-progress' : ''}"><div><b>${a.length}</b>Total</div><div><b>${rem}</b>Remaining</div></div></article>`;
+    return `<article class="box mile ${b ? 'bau' : ''}"><div class="head"><h3>${esc(n)}</h3></div><div class="score">${progress}%</div><div class="muted">tickets done</div><div class="progress" role="img" aria-label="${esc(barLabel)}">${progressBar}</div><div class="progress-legend">${progressLegend}</div>${timeline ? `<div class="milestone-dates">${timeline.map(({ label, date, displayDate }) => `<div><span>${esc(label)}</span><span class="milestone-date"><b>${esc(displayDate)}</b><span class="milestone-days" data-milestone-date="${esc(date)}">${milestoneDaysLeft(date)}</span></span></div>`).join('')}</div>` : ''}<div class="mini ${timeline ? 'mini-progress' : ''}"><div><b>${a.length}</b>Total</div><div><b>${remaining}</b>Remaining</div></div></article>`;
 }
 
 /* =========================================================
@@ -336,10 +347,13 @@ function render() { let complete = C.filter(c => DONE.includes(c.status)).length
 const renderDashboard = render;
 render = function () {
     renderDashboard();
-    const hypercareMetric = document.createElement('div');
-    hypercareMetric.className = 'box metric';
-    hypercareMetric.innerHTML = `<b>${C.filter(card => card.m.includes('Hypercare')).length}</b><span>Hypercare tickets</span>`;
-    app.querySelector('.summary').appendChild(hypercareMetric);
+    const activeTickets = C.filter(card => !DONE.includes(card.status)).length;
+    const hypercareTickets = C.filter(card => card.m.includes('Hypercare')).length;
+    document.getElementById('subtitle').textContent =
+        `${D.name || 'Trello board'} · ${activeTickets} active tickets`;
+    app.querySelector('.summary').innerHTML = `
+        <div class="box metric"><b>${activeTickets}</b><span>Active Tickets</span></div>
+        <div class="box metric"><b>${hypercareTickets}</b><span>Hypercare tickets</span></div>`;
     updateMatrixTotals('Ticket Type by milestone');
     updateMatrixTotals('Delivery risk by milestone');
     updateMilestoneDays();
@@ -529,6 +543,13 @@ function toggleTicketRuleValue(index, value, checked) {
     updateTicketExplorer();
 }
 
+function selectAllTicketRuleValues(index) {
+    const rule = ticketExplorer.rules[index];
+    rule.values = ticketRuleOptions(rule.field).map(option => option.id);
+    renderTicketRules();
+    updateTicketExplorer();
+}
+
 function removeTicketRuleValue(index, value) {
     toggleTicketRuleValue(index, value, false);
 }
@@ -544,13 +565,13 @@ function clearTicketExplorer() {
 function setupTicketExplorer() {
     if (!document.querySelector('#ticket-explorer')) {
         app.insertAdjacentHTML('beforeend', `
-        <section class="box ticket-explorer" id="ticket-explorer">
-            <div class="head ticket-explorer-head">
+        <details class="box ticket-explorer" id="ticket-explorer">
+            <summary class="head ticket-explorer-head">
                 <div>
                     <h2>Ticket Explorer</h2>
                     <p class="muted">Filter every active Trello card in the current roadmap.</p>
                 </div>
-            </div>
+            </summary>
             <div class="ticket-search-sort">
                 <label class="ticket-search">
                     <span>Search tickets</span>
@@ -578,7 +599,7 @@ function setupTicketExplorer() {
             </div>
             <div class="ticket-count" id="ticket-count"></div>
             <div class="ticket-results" id="ticket-results"></div>
-        </section>`);
+        </details>`);
     }
 
     const searchInput = document.querySelector('#ticket-search-input');
@@ -602,6 +623,8 @@ function setupTicketExplorer() {
 
 function renderTicketRules() {
     const rows = document.querySelector('#ticket-rule-rows');
+    const openPickers = [...rows.querySelectorAll('.ticket-value-picker')]
+        .map(picker => picker.open);
     rows.innerHTML = ticketExplorer.rules.map((rule, index) => {
         const options = ticketRuleOptions(rule.field);
         const names = new Map(options.map(option => [option.id, option.name]));
@@ -622,6 +645,7 @@ function renderTicketRules() {
                 <details class="ticket-value-picker">
                     <summary>${rule.values.length ? 'Add values' : 'Choose values'}</summary>
                     <div class="ticket-value-menu">
+                        <button type="button" class="ticket-select-all" onclick="selectAllTicketRuleValues(${index})" ${options.length ? '' : 'disabled'}>Select all</button>
                         ${options.map(option => `<label>
                             <input type="checkbox" value="${esc(option.id)}" ${rule.values.includes(option.id) ? 'checked' : ''}
                                 onchange="toggleTicketRuleValue(${index}, this.value, this.checked)">
@@ -634,12 +658,22 @@ function renderTicketRules() {
         </div>`;
     }).join('');
     if (!ticketExplorer.rules.length) {
-        rows.innerHTML = '<div class="ticket-rule-empty">No filter rules. Showing all eligible tickets.</div>';
+        rows.innerHTML = '<div class="ticket-rule-empty">Choose a filter or search to show tickets.</div>';
     }
+    [...rows.querySelectorAll('.ticket-value-picker')].forEach((picker, index) => {
+        picker.open = openPickers[index] || false;
+    });
+}
+
+function hasTicketExplorerFilters() {
+    return Boolean(ticketExplorer.search.trim())
+        || ticketExplorer.rules.some(rule => rule.values.length > 0);
 }
 
 function filteredExplorerCards() {
     const search = ticketExplorer.search.trim().toLowerCase();
+    if (!hasTicketExplorerFilters()) return [];
+
     const matches = explorerCards.filter(card => {
         if (search && !card.name.toLowerCase().includes(search)) return false;
         return ticketExplorer.rules.every(rule => {
@@ -710,6 +744,11 @@ function updateTicketExplorer() {
         `Showing ${matches.length} of ${explorerCards.length} tickets`;
 
     const results = document.querySelector('#ticket-results');
+    if (!hasTicketExplorerFilters()) {
+        results.innerHTML = '<div class="ticket-empty">Choose a filter value or search to show tickets.</div>';
+        return;
+    }
+
     if (!matches.length) {
         results.innerHTML = '<div class="ticket-empty">No tickets match the selected filters. Remove a filter or clear all to see more tickets.</div>';
         return;
