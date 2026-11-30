@@ -37,6 +37,16 @@ const MILESTONE_TIMELINES = {
 ========================================================= */
 let D, C = [], ORDER = [], ss = [], ts = [], ys = [];
 let fileLastModified = null;
+let labelsById = {};
+let listsById = {};
+let listOrderById = {};
+let explorerCards = [];
+const ticketExplorer = {
+    rules: [],
+    search: '',
+    sort: 'ticket',
+    sortDirection: 'asc'
+};
 
 const esc = s =>
     String(s || '').replace(/[&<>"']/g, m => ({
@@ -75,6 +85,11 @@ function priority(c) {
 function prep(d, lastModified) {
     D = d;
     fileLastModified = lastModified ? new Date(lastModified) : null;
+    labelsById = Object.fromEntries((d.labels || []).map(label => [label.id, label]));
+    listsById = Object.fromEntries((d.lists || []).map(list => [list.id, list]));
+    listOrderById = Object.fromEntries(
+        (d.lists || []).filter(list => !list.closed).map((list, index) => [list.id, index])
+    );
     let L = Object.fromEntries((d.lists || []).map(x => [x.id, x.name]));
     ORDER = (d.lists || []).filter(x => !x.closed).map(x => x.name);
     C = (d.cards || [])
@@ -89,6 +104,32 @@ function prep(d, lastModified) {
             priority: priority(c),
             owners: c.idMembers || []
         }));
+
+    explorerCards = (d.cards || [])
+        .filter(card => !card.closed && !card.isTemplate)
+        .filter(card => {
+            const list = listsById[card.idList];
+            return list && !list.closed;
+        })
+        .map(card => {
+            const resolvedLabels = (card.idLabels || [])
+                .map(id => labelsById[id])
+                .filter(Boolean);
+            const labelsInCategory = prefix => resolvedLabels
+                .filter(label => new RegExp('^' + prefix + '\\s*[|:]', 'i').test(label.name || ''))
+                .map(label => ({ id: label.id, name: label.name, color: label.color }));
+
+            return {
+                name: card.name || '',
+                url: card.url || card.shortUrl || '',
+                idList: card.idList,
+                listName: listsById[card.idList]?.name || 'Unknown',
+                milestoneLabels: labelsInCategory('M'),
+                typeLabels: labelsInCategory('T'),
+                streamLabels: labelsInCategory('S'),
+                priority: priority(card) === 'Missing' ? 'Not set' : priority(card)
+            };
+        });
 
     render();
 }
@@ -376,7 +417,311 @@ render = function () {
     });
 
     riskSection.parentNode.insertBefore(ticketSection, riskSection);
+    setupTicketExplorer();
 };
+
+/* =========================================================
+   TICKET EXPLORER
+   Compact multi-select filters and a searchable Trello card table
+========================================================= */
+function explorerLabelOptions(prefix) {
+    const key = prefix.toLowerCase();
+    const property = key === 'm' ? 'milestoneLabels'
+        : key === 't' ? 'typeLabels'
+            : 'streamLabels';
+    return [...new Map(explorerCards.flatMap(card =>
+        card[property].map(label => [label.id, label])
+    )).values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function explorerPriorityOptions() {
+    return [...new Set(explorerCards.map(card => card.priority))]
+        .sort((a, b) => {
+            const rank = { Critical: 0, High: 1, Medium: 2, Low: 3, 'Not set': 4 };
+            return (rank[a] ?? 5) - (rank[b] ?? 5) || a.localeCompare(b);
+        });
+}
+
+function trelloLabelStyle(color) {
+    const palette = {
+        green: 'var(--green)',
+        yellow: 'var(--yellow)',
+        orange: '#ff9f1c',
+        orange_dark: '#c85a00',
+        red: 'var(--red)',
+        red_dark: '#a90020',
+        purple: 'var(--purple)',
+        purple_dark: '#4a1498',
+        blue: 'var(--blue)',
+        sky: '#63b5ff',
+        sky_light: '#b9dcff',
+        lime: 'var(--lime)',
+        pink: 'var(--pink)',
+        black: 'var(--ink)',
+        yellow_dark: '#b68a00',
+        purple_light: '#bda4ff',
+        green_dark: '#006b50'
+    };
+    const background = palette[color] || '#eee';
+    const isLight = ['yellow', 'sky', 'sky_light', 'lime', 'yellow_dark', 'orange', 'purple_light', 'green'].includes(color);
+    return `background:${background};color:${isLight ? 'var(--ink)' : '#fff'}`;
+}
+
+function ticketRuleOptions(field) {
+    if (field === 'milestone') return explorerLabelOptions('M');
+    if (field === 'type') return explorerLabelOptions('T');
+    if (field === 'stream') return explorerLabelOptions('S');
+    if (field === 'priority') return explorerPriorityOptions().map(name => ({ id: name, name }));
+    if (field === 'list') {
+        return (D.lists || []).filter(list => !list.closed).map(list => ({ id: list.id, name: list.name }));
+    }
+    return [];
+}
+
+function ticketRuleValues(card, field) {
+    if (field === 'milestone') return card.milestoneLabels.map(label => label.id);
+    if (field === 'type') return card.typeLabels.map(label => label.id);
+    if (field === 'stream') return card.streamLabels.map(label => label.id);
+    if (field === 'priority') return [card.priority];
+    if (field === 'list') return [card.idList];
+    return [];
+}
+
+function addTicketRule() {
+    ticketExplorer.rules.push({ field: 'milestone', operator: 'any', values: [] });
+    setupTicketExplorer();
+}
+
+function removeTicketRule(index) {
+    ticketExplorer.rules.splice(index, 1);
+    setupTicketExplorer();
+}
+
+function changeTicketRuleField(index, field) {
+    ticketExplorer.rules[index] = { field, operator: 'any', values: [] };
+    setupTicketExplorer();
+}
+
+function changeTicketRuleOperator(index, operator) {
+    ticketExplorer.rules[index].operator = operator;
+    updateTicketExplorer();
+}
+
+function toggleTicketRuleValue(index, value, checked) {
+    const rule = ticketExplorer.rules[index];
+    if (checked && !rule.values.includes(value)) rule.values.push(value);
+    if (!checked) rule.values = rule.values.filter(selected => selected !== value);
+    renderTicketRules();
+    updateTicketExplorer();
+}
+
+function removeTicketRuleValue(index, value) {
+    toggleTicketRuleValue(index, value, false);
+}
+
+function clearTicketExplorer() {
+    ticketExplorer.rules = [];
+    ticketExplorer.search = '';
+    ticketExplorer.sort = 'ticket';
+    ticketExplorer.sortDirection = 'asc';
+    setupTicketExplorer();
+}
+
+function setupTicketExplorer() {
+    if (!document.querySelector('#ticket-explorer')) {
+        app.insertAdjacentHTML('beforeend', `
+        <section class="box ticket-explorer" id="ticket-explorer">
+            <div class="head ticket-explorer-head">
+                <div>
+                    <h2>Ticket Explorer</h2>
+                    <p class="muted">Filter every active Trello card in the current roadmap.</p>
+                </div>
+            </div>
+            <div class="ticket-search-sort">
+                <label class="ticket-search">
+                    <span>Search tickets</span>
+                    <input type="search" id="ticket-search-input" placeholder="Search by ticket name" value="${esc(ticketExplorer.search)}">
+                </label>
+                <label class="ticket-sort">
+                    <span>Sort by</span>
+                    <select id="ticket-sort-select">
+                        <option value="ticket">Ticket name</option>
+                        <option value="milestone">Milestone</option>
+                        <option value="type">Type</option>
+                        <option value="stream">Stream</option>
+                        <option value="priority">Priority</option>
+                        <option value="list">List</option>
+                    </select>
+                </label>
+            </div>
+            <div class="ticket-rule-builder">
+                <div class="ticket-rule-heading">
+                    <h3>Filter rules</h3>
+                    <button type="button" class="ticket-clear" id="ticket-clear-all">Clear all</button>
+                </div>
+                <div id="ticket-rule-rows"></div>
+                <button type="button" class="ticket-add-rule" id="ticket-add-rule">+ Add rule</button>
+            </div>
+            <div class="ticket-count" id="ticket-count"></div>
+            <div class="ticket-results" id="ticket-results"></div>
+        </section>`);
+    }
+
+    const searchInput = document.querySelector('#ticket-search-input');
+    searchInput.value = ticketExplorer.search;
+    searchInput.oninput = event => {
+        ticketExplorer.search = event.target.value;
+        updateTicketExplorer();
+    };
+    const sortSelect = document.querySelector('#ticket-sort-select');
+    sortSelect.value = ticketExplorer.sort;
+    sortSelect.onchange = event => {
+        ticketExplorer.sort = event.target.value;
+        ticketExplorer.sortDirection = 'asc';
+        updateTicketExplorer();
+    };
+    document.querySelector('#ticket-clear-all').onclick = clearTicketExplorer;
+    document.querySelector('#ticket-add-rule').onclick = addTicketRule;
+    renderTicketRules();
+    updateTicketExplorer();
+}
+
+function renderTicketRules() {
+    const rows = document.querySelector('#ticket-rule-rows');
+    rows.innerHTML = ticketExplorer.rules.map((rule, index) => {
+        const options = ticketRuleOptions(rule.field);
+        const names = new Map(options.map(option => [option.id, option.name]));
+        return `<div class="ticket-rule-row">
+            <span class="ticket-rule-indicator">${index === 0 ? 'WHERE' : 'AND'}</span>
+            <select class="ticket-rule-field" aria-label="Rule field" onchange="changeTicketRuleField(${index}, this.value)">
+                ${[['milestone', 'Milestone'], ['type', 'Type'], ['stream', 'Stream'], ['priority', 'Priority'], ['list', 'List']]
+                    .map(([value, label]) => `<option value="${value}" ${rule.field === value ? 'selected' : ''}>${label}</option>`).join('')}
+            </select>
+            <select class="ticket-rule-operator" aria-label="Rule operator" onchange="changeTicketRuleOperator(${index}, this.value)">
+                <option value="any" ${rule.operator === 'any' ? 'selected' : ''}>is any of</option>
+                <option value="none" ${rule.operator === 'none' ? 'selected' : ''}>is none of</option>
+            </select>
+            <div class="ticket-rule-values">
+                ${rule.values.map(value => `<button type="button" class="ticket-rule-pill" onclick="removeTicketRuleValue(${index}, '${esc(value)}')" aria-label="Remove ${esc(names.get(value) || value)}">
+                    ${esc(names.get(value) || value)} <span aria-hidden="true">×</span>
+                </button>`).join('')}
+                <details class="ticket-value-picker">
+                    <summary>${rule.values.length ? 'Add values' : 'Choose values'}</summary>
+                    <div class="ticket-value-menu">
+                        ${options.map(option => `<label>
+                            <input type="checkbox" value="${esc(option.id)}" ${rule.values.includes(option.id) ? 'checked' : ''}
+                                onchange="toggleTicketRuleValue(${index}, this.value, this.checked)">
+                            <span>${esc(option.name)}</span>
+                        </label>`).join('')}
+                    </div>
+                </details>
+            </div>
+            <button type="button" class="ticket-remove-rule" onclick="removeTicketRule(${index})" aria-label="Remove rule">×</button>
+        </div>`;
+    }).join('');
+    if (!ticketExplorer.rules.length) {
+        rows.innerHTML = '<div class="ticket-rule-empty">No filter rules. Showing all eligible tickets.</div>';
+    }
+}
+
+function filteredExplorerCards() {
+    const search = ticketExplorer.search.trim().toLowerCase();
+    const matches = explorerCards.filter(card => {
+        if (search && !card.name.toLowerCase().includes(search)) return false;
+        return ticketExplorer.rules.every(rule => {
+            if (!rule.values.length) return true;
+            const cardValues = ticketRuleValues(card, rule.field);
+            const hasMatch = rule.values.some(value => cardValues.includes(value));
+            return rule.operator === 'any' ? hasMatch : !hasMatch;
+        });
+    });
+    return matches.sort((a, b) => {
+        let comparison = 0;
+        if (ticketExplorer.sort === 'ticket') comparison = a.name.localeCompare(b.name);
+        else if (ticketExplorer.sort === 'milestone') comparison = labelNames(a.milestoneLabels).localeCompare(labelNames(b.milestoneLabels));
+        else if (ticketExplorer.sort === 'type') comparison = labelNames(a.typeLabels).localeCompare(labelNames(b.typeLabels));
+        else if (ticketExplorer.sort === 'stream') comparison = labelNames(a.streamLabels).localeCompare(labelNames(b.streamLabels));
+        else if (ticketExplorer.sort === 'priority') {
+            const rank = { Critical: 0, High: 1, Medium: 2, Low: 3, 'Not set': 4 };
+            comparison = (rank[a.priority] ?? 5) - (rank[b.priority] ?? 5);
+        } else if (ticketExplorer.sort === 'list') {
+            comparison = (listOrderById[a.idList] ?? 999) - (listOrderById[b.idList] ?? 999);
+        }
+        if (ticketExplorer.sortDirection === 'desc') comparison *= -1;
+        return comparison || a.name.localeCompare(b.name);
+    });
+}
+
+function ticketSortHeader(column, label) {
+    const active = ticketExplorer.sort === column;
+    const indicator = active
+        ? (ticketExplorer.sortDirection === 'asc' ? ' ▲' : ' ▼')
+        : ' ↕';
+    return `<th scope="col" aria-sort="${active ? (ticketExplorer.sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}">
+        <button type="button" class="ticket-sort-header${active ? ' active' : ''}" onclick="sortTicketExplorer('${column}')">
+            ${esc(label)}<span aria-hidden="true">${indicator}</span>
+        </button>
+    </th>`;
+}
+
+function labelNames(labels) {
+    return labels.map(label => label.name).sort().join(', ');
+}
+
+function sortTicketExplorer(column) {
+    if (ticketExplorer.sort === column) {
+        ticketExplorer.sortDirection = ticketExplorer.sortDirection === 'asc' ? 'desc' : 'asc';
+    } else {
+        ticketExplorer.sort = column;
+        ticketExplorer.sortDirection = 'asc';
+    }
+
+    const sortSelect = document.querySelector('#ticket-sort-select');
+    if (sortSelect && sortSelect.querySelector(`option[value="${column}"]`)) {
+        sortSelect.value = column;
+    }
+    updateTicketExplorer();
+}
+
+function labelPills(labels) {
+    if (!labels.length) return '<span class="ticket-not-set">—</span>';
+    return labels.map(label =>
+        `<span class="ticket-label-pill" style="${trelloLabelStyle(label.color)}">${esc(label.name)}</span>`
+    ).join('');
+}
+
+function updateTicketExplorer() {
+    const matches = filteredExplorerCards();
+    document.querySelector('#ticket-count').textContent =
+        `Showing ${matches.length} of ${explorerCards.length} tickets`;
+
+    const results = document.querySelector('#ticket-results');
+    if (!matches.length) {
+        results.innerHTML = '<div class="ticket-empty">No tickets match the selected filters. Remove a filter or clear all to see more tickets.</div>';
+        return;
+    }
+
+    results.innerHTML = `<div class="ticket-table-wrap"><table class="ticket-table">
+        <thead><tr>
+            ${ticketSortHeader('ticket', 'Ticket')}
+            ${ticketSortHeader('milestone', 'Milestone')}
+            ${ticketSortHeader('type', 'Type')}
+            ${ticketSortHeader('stream', 'Stream')}
+            ${ticketSortHeader('priority', 'Priority')}
+            ${ticketSortHeader('list', 'List')}
+        </tr></thead>
+        <tbody>${matches.map(card => `<tr>
+            <td>${card.url
+                ? `<a href="${esc(card.url)}" target="_blank" rel="noopener noreferrer">${esc(card.name)}</a>`
+                : esc(card.name)}</td>
+            <td>${labelPills(card.milestoneLabels)}</td>
+            <td>${labelPills(card.typeLabels)}</td>
+            <td>${labelPills(card.streamLabels)}</td>
+            <td><span class="ticket-priority">${esc(card.priority)}</span></td>
+            <td>${esc(card.listName)}</td>
+        </tr>`).join('')}</tbody>
+    </table></div>`;
+}
 
 async function load() {
     notice.style.display = 'none';
