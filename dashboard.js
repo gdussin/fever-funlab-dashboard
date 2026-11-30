@@ -19,7 +19,11 @@ const W = {
     '6. Verified & Communicated': 100
 };
 const COL = ['#ff2f92', '#2457ff', '#ffd400', '#7b2cff', '#00a878', '#c8ff00'];
+const MILESTONE_ORDER = ['Hypercare', 'AU Rollout', 'USA Rollout'];
 const MILESTONE_TIMELINES = {
+    'Hypercare': [
+        { label: 'Sign-off', date: '2026-12-21', displayDate: '21 Dec' }
+    ],
     'AU Rollout': [
         { label: 'Go/No Go', date: '2027-01-18', displayDate: '18 Jan' },
         { label: 'Go Live', date: '2027-02-04', displayDate: '4 Feb' }
@@ -173,7 +177,13 @@ function typeChips() {
    Identify BAU and available milestones
 ========================================================= */
 const bau = c => !c.m.length || c.m.some(x => /BAU/i.test(x));
-const ms = () => [...new Set(C.flatMap(c => c.m).filter(x => !/BAU/i.test(x)))].sort();
+const ms = () => [...new Set(C.flatMap(c => c.m).filter(x => !/BAU/i.test(x)))].sort((a, b) => {
+    const aOrder = MILESTONE_ORDER.indexOf(a);
+    const bOrder = MILESTONE_ORDER.indexOf(b);
+    return (aOrder < 0 ? MILESTONE_ORDER.length : aOrder)
+        - (bOrder < 0 ? MILESTONE_ORDER.length : bOrder)
+        || a.localeCompare(b);
+});
 
 /* =========================================================
    FILTERS
@@ -326,6 +336,10 @@ function render() { let complete = C.filter(c => DONE.includes(c.status)).length
 const renderDashboard = render;
 render = function () {
     renderDashboard();
+    const hypercareMetric = document.createElement('div');
+    hypercareMetric.className = 'box metric';
+    hypercareMetric.innerHTML = `<b>${C.filter(card => card.m.includes('Hypercare')).length}</b><span>Hypercare tickets</span>`;
+    app.querySelector('.summary').appendChild(hypercareMetric);
     updateMatrixTotals('Ticket Type by milestone');
     updateMatrixTotals('Delivery risk by milestone');
     updateMilestoneDays();
