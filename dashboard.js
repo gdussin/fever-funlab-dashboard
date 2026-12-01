@@ -9,7 +9,7 @@ const URL = './current-board.json';
    CONFIGURATION AND CONSTANTS
    Completed statuses and chart colours
 ========================================================= */
-const DONE = ['5. Live', '6. Verified & Communicated'];
+const DONE = ['5. Live (Funlab Review)', '6. Verified & Communicated'];
 const COL = ['#ff2f92', '#2457ff', '#ffd400', '#7b2cff', '#00a878', '#c8ff00'];
 const MILESTONE_ORDER = ['Hypercare', 'AU Rollout', 'USA Rollout'];
 const MILESTONE_TIMELINES = {
