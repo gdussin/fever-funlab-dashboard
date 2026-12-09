@@ -31,7 +31,7 @@ const MILESTONE_TIMELINES = {
    DASHBOARD DATA
    Current board data, prepared cards, list order, and active filters
 ========================================================= */
-let D, C = [], ORDER = [], ss = [], ts = [], ys = [];
+let D, C = [], ORDER = [], ss = [], ts = [], ys = [], milestoneStatusFilters = [];
 let fileLastModified = null;
 let labelsById = {};
 let listsById = {};
@@ -200,6 +200,59 @@ function chips(k, a) {
     return '<div class="chips">' + ['All', ...ms(), 'BAU'].map(x =>
         `<button class="chip ${(x === 'All' && !a.length) || a.includes(x) ? 'on' : ''}" onclick="toggle('${k}','${esc(x)}')">${esc(x)}</button>`
     ).join('') + '</div>';
+}
+
+function toggleMilestoneStatus(status) {
+    if (status === 'All') {
+        milestoneStatusFilters.splice(0);
+    } else {
+        const index = milestoneStatusFilters.indexOf(status);
+        index < 0
+            ? milestoneStatusFilters.push(status)
+            : milestoneStatusFilters.splice(index, 1);
+    }
+    render();
+}
+
+function milestoneTicketsChart() {
+    const statuses = [...new Set([...ORDER, ...C.map(card => card.status)])];
+    const milestones = [...ms(), 'BAU'];
+    const filteredTickets = C.filter(card =>
+        !milestoneStatusFilters.length || milestoneStatusFilters.includes(card.status)
+    );
+    const counts = milestones.map(milestone =>
+        filteredTickets.filter(card =>
+            milestone === 'BAU' ? bau(card) : card.m.includes(milestone)
+        )
+    );
+    const maxCount = Math.max(1, ...counts.map(tickets => tickets.length));
+    const filterButtons = ['All', ...statuses].map(status => {
+        const selected = status === 'All'
+            ? !milestoneStatusFilters.length
+            : milestoneStatusFilters.includes(status);
+        return `<button type="button" class="chip${selected ? ' on' : ''}" data-status="${esc(status)}" onclick="toggleMilestoneStatus(this.dataset.status)">${esc(status)}</button>`;
+    }).join('');
+    const rows = counts.map((tickets, index) => {
+        const width = 100 * tickets.length / maxCount;
+        const color = COL[index % COL.length];
+        const ticketList = tickets.length
+            ? `<details class="milestone-ticket-details">
+                <summary><span>View tickets</span><span class="pill">${tickets.length}</span></summary>
+                ${tickets.map(card => `<div><a href="${esc(card.url)}" target="_blank" rel="noopener noreferrer">${esc(card.name)}</a></div>`).join('')}
+            </details>`
+            : '';
+        return `<div class="milestone-ticket-row">
+            <div class="bar"><span>${esc(milestones[index])}</span><div class="track"><div class="fill" style="width:${width}%;background:${color}"></div></div><b>${tickets.length}</b></div>
+            ${ticketList}
+        </div>`;
+    }).join('');
+
+    return `<section class="milestone-chart">
+        <h2>Tickets by Milestone</h2>
+        <p class="muted">Ticket counts by milestone · select one or more statuses.</p>
+        <div class="chips milestone-status-filters" role="group" aria-label="Filter tickets by status">${filterButtons}</div>
+        <div class="milestone-ticket-chart">${rows}</div>
+    </section>`;
 }
 
 /* =========================================================
@@ -396,6 +449,15 @@ render = function () {
         }
     });
 
+    const prioritySection = sections.find(section =>
+        section.querySelector('h2')?.textContent === 'Priority by Milestone'
+    );
+    const priorityExclusion = prioritySection &&
+        [...prioritySection.querySelectorAll('p.muted')].find(paragraph =>
+            paragraph.textContent.includes('excluded due to missing fields')
+        );
+    if (priorityExclusion) priorityExclusion.classList.add('missing-exclusion');
+
     const openTickets = C.filter(card => !DONE.includes(card.status));
     app.querySelectorAll('details.issue').forEach(detail => {
         const label = detail.querySelector('summary span')?.textContent || '';
@@ -443,17 +505,80 @@ render = function () {
         'status'
     );
 
-    const ticketSection = sections.find(section => {
-        const heading = section.querySelector('h2');
-        return heading && heading.textContent === 'Tickets by Type';
-    });
     const riskSection = sections.find(section => {
         const heading = section.querySelector('h2');
         return heading && heading.textContent === 'Priority by Milestone';
     });
 
-    riskSection.parentNode.insertBefore(ticketSection, riskSection);
+    const milestoneCards = app.querySelector('.cards');
     setupTicketExplorer();
+
+    const summarySection = app.querySelector('.summary');
+    const typeSection = sections.find(section =>
+        section.querySelector('h2')?.textContent === 'Tickets by Type'
+    );
+    const streamStatusSection = app.querySelector('.grid');
+    const actionDetailsSection = sections.find(section =>
+        section.querySelector('h2')?.textContent === 'Tickets Missing Details'
+    );
+    const ticketExplorerSection = app.querySelector('#ticket-explorer');
+    const milestoneCharts = document.createElement('section');
+    milestoneCharts.className = 'box milestone-charts';
+    riskSection.classList.remove('box');
+    riskSection.classList.add('milestone-chart');
+    riskSection.removeAttribute('style');
+    const ticketByMilestoneChart = document.createElement('div');
+    ticketByMilestoneChart.innerHTML = milestoneTicketsChart();
+    milestoneCharts.append(ticketByMilestoneChart.firstElementChild, riskSection);
+
+    const groupedNodes = [
+        summarySection,
+        milestoneCards,
+        milestoneCharts,
+        typeSection,
+        streamStatusSection,
+        actionDetailsSection,
+        ticketExplorerSection
+    ];
+    if (groupedNodes.some(node => !node)) {
+        throw new Error('One or more dashboard sections could not be organized');
+    }
+
+    const makeDashboardSection = (id, title, content) => {
+        const section = document.createElement('section');
+        section.id = id;
+        section.className = 'dashboard-section';
+        const heading = document.createElement('h2');
+        heading.id = `${id}-title`;
+        heading.className = 'dashboard-section-title';
+        heading.textContent = title;
+        section.setAttribute('aria-labelledby', heading.id);
+        section.appendChild(heading);
+        content.forEach(node => section.appendChild(node));
+        return section;
+    };
+
+    ticketExplorerSection.querySelector('.ticket-explorer-head h2').textContent =
+        'Search and filter tickets';
+
+    const knownNodes = new Set(groupedNodes);
+    const actionCentreContent = [
+        actionDetailsSection,
+        ...[...app.children].filter(node => !knownNodes.has(node))
+    ];
+    const dashboardSections = [
+        makeDashboardSection('overview', 'Overview', [summarySection, milestoneCards]),
+        makeDashboardSection('milestones', 'Milestones', [milestoneCharts]),
+        makeDashboardSection('delivery-explorer', 'Delivery Explorer', [
+            typeSection,
+            streamStatusSection
+        ]),
+        makeDashboardSection('ticket-explorer-section', 'Ticket Explorer', [
+            ticketExplorerSection
+        ]),
+        makeDashboardSection('action-centre', 'Action Centre', actionCentreContent)
+    ];
+    app.replaceChildren(...dashboardSections);
 };
 
 /* =========================================================

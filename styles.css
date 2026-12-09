@@ -38,13 +38,31 @@ body {
     padding: 24px
 }
 
+.dashboard-section {
+    margin-top: 32px
+}
+
+.dashboard-section:first-child {
+    margin-top: 18px
+}
+
+#app .dashboard-section-title {
+    display: block;
+    margin: 0 0 14px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font-size: 22px;
+    line-height: 1.15;
+    letter-spacing: -.4px
+}
+
 /* =========================================================
    HEADER / HERO
    Main dashboard banner and its title
 ========================================================= */
 .hero {
-    position: relative;
-    overflow: hidden;
     background: var(--ink);
     color: #fff;
     padding: 30px 32px;
@@ -54,18 +72,6 @@ body {
     justify-content: space-between;
     gap: 20px;
     box-shadow: 8px 8px 0 var(--pink)
-}
-
-.hero:after {
-    content: "FOR THE FUN OF IT.";
-    position: absolute;
-    right: -18px;
-    bottom: -12px;
-    font-size: 42px;
-    font-weight: 1000;
-    color: #ffffff14;
-    letter-spacing: -2px;
-    transform: rotate(-4deg)
 }
 
 .eyebrow {
@@ -159,6 +165,46 @@ body {
     border-radius: 18px;
     padding: 20px;
     box-shadow: 5px 5px 0 #111
+}
+
+.milestone-charts,
+.milestone-chart,
+.milestone-ticket-chart {
+    min-width: 0
+}
+
+.milestone-charts > .milestone-chart + .milestone-chart {
+    margin-top: 26px;
+    padding-top: 22px;
+    border-top: 2px solid #e8e8e8
+}
+
+.milestone-ticket-chart .bar {
+    grid-template-columns: minmax(0, 165px) minmax(0, 1fr) 38px
+}
+
+.milestone-ticket-chart .bar > span {
+    overflow-wrap: anywhere
+}
+
+.milestone-ticket-details {
+    margin-bottom: 14px
+}
+
+.milestone-ticket-details > summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 0;
+    font-weight: 1000;
+    cursor: pointer
+}
+
+.milestone-ticket-details > div {
+    padding: 7px 0;
+    border-top: 1px solid #e8e8e8;
+    overflow-wrap: anywhere
 }
 
 .metric:nth-child(1) {
@@ -1068,5 +1114,10 @@ a {
 @media(max-width:560px) {
     .cards {
         grid-template-columns: 1fr
+    }
+
+    .milestone-ticket-chart .bar {
+        grid-template-columns: minmax(60px, .8fr) minmax(30px, 1fr) 32px;
+        gap: 6px
     }
 }
